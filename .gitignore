@@ -1,0 +1,29 @@
+# Build output
+**/target/
+*.class
+
+# Secrets and local environment
+.env
+.env.local
+*.pem
+*.key
+
+# Backups and runtime data
+backups/
+logs/
+*.log
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# Load test output
+loadtest/results/
+loadtest/*.json
+!loadtest/*.js

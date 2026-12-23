@@ -1,0 +1,102 @@
+groups:
+  - name: seckill-availability
+    rules:
+      - alert: SeckillApiDown
+        expr: up{job="seckill-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "seckill-api scrape target is down"
+          description: "Prometheus has not been able to scrape seckill-api for 30s. Check container health and logs."
+
+      - alert: SeckillWorkerDown
+        expr: up{job="seckill-worker"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "seckill-worker scrape target is down"
+          description: "Orders are no longer being consumed/relayed if the worker is down. Redis Stream buffers events but will grow."
+
+      - alert: SeckillApiHigh5xxRate
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{job="seckill-api", status=~"5.."}[2m]))
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count{job="seckill-api"}[2m])), 1e-9)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "seckill-api 5xx ratio above 5%"
+          description: "High server error ratio on the API. Check Redis latency/availability, circuit breaker state and DB connectivity."
+
+  - name: seckill-safety
+    rules:
+      - alert: SeckillCircuitBreakerOpen
+        expr: max(seckill_circuit_open{job="seckill-api"}) == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Seckill Redis circuit breaker is OPEN"
+          description: "Hot-path calls are failing fast with 503. Check Redis health, latency and network before the breaker half-opens."
+
+      - alert: SeckillConsistencyMismatch
+        expr: max(seckill_consistency_mismatches{job="seckill-worker"}) > 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stock/order consistency mismatch detected"
+          description: "Reconcile task reports at least one PREHEATED activity where Redis stock, sold set and DB orders violate invariants. See worker logs for activity ids."
+
+      - alert: SeckillRelayBacklog
+        expr: max(seckill_relay_stream_length{job="seckill-worker"}) > 10000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis Stream order-event backlog is growing"
+          description: "Relay is not keeping up with reservations. Check Kafka broker health, relay logs and worker CPU."
+
+      - alert: SeckillRelayPendingStuck
+        expr: max(seckill_relay_stream_pending{job="seckill-worker"}) > 1000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many Redis Stream entries are pending (unacknowledged)"
+          description: "Kafka publish or acknowledgment is failing. Pending entries are retried and reclaimed; inspect relay logs."
+
+      - alert: SeckillRollbackFailures
+        expr: increase(seckill_orders_rollback_failed_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Canceled order stock release failed at least once"
+          description: "Redis release failed after order cancellation. The reconcile task retries; verify Redis availability and runtime state TTL."
+
+      - alert: SeckillDeadLetterActivity
+        expr: increase(seckill_dlt_processed_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Order events reached the dead-letter path"
+          description: "Events were dead-lettered or compensated. Inspect worker logs and the DLT topic for the failing event ids."
+
+      - alert: SeckillNoOrdersButReservations
+        expr: |
+          increase(seckill_requests_total{job="seckill-api", result="success"}[5m]) > 0
+          and
+          increase(seckill_orders_total{job="seckill-worker", outcome="created"}[5m]) == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reservations succeeded but no orders were created in 5m"
+          description: "The reservation -> Stream -> Kafka -> order pipeline may be stalled. Check relay, Kafka and worker logs."

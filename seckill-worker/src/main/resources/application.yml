@@ -1,0 +1,150 @@
+server:
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: seckill-worker
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/seckill?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true}
+    username: ${DB_USERNAME:seckill}
+    password: ${DB_PASSWORD:seckill}
+    hikari:
+      pool-name: seckill-worker-pool
+      maximum-pool-size: ${DB_POOL_MAX:30}
+      minimum-idle: ${DB_POOL_MIN:5}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:3000}
+      validation-timeout: 2000
+      max-lifetime: 1800000
+      keepalive-time: 60000
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: 2s
+      connect-timeout: 2s
+      lettuce:
+        pool:
+          max-active: ${REDIS_POOL_MAX_ACTIVE:64}
+          max-idle: ${REDIS_POOL_MAX_IDLE:32}
+          min-idle: ${REDIS_POOL_MIN_IDLE:8}
+          max-wait: 1000ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    admin:
+      fail-fast: false
+      properties:
+        request.timeout.ms: 5000
+        default.api.timeout.ms: 10000
+    producer:
+      acks: all
+      retries: 2147483647
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      compression-type: lz4
+      linger-ms: 5
+      batch-size: 65536
+      buffer-memory: 67108864
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        delivery.timeout.ms: 120000
+        request.timeout.ms: 10000
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 200
+      properties:
+        fetch.min.bytes: 1
+        fetch.max.wait.ms: 100
+        max.poll.interval.ms: 300000
+        session.timeout.ms: 30000
+        allow.auto.create.topics: false
+  flyway:
+    enabled: true
+    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
+    validate-on-migrate: true
+    baseline-on-migrate: false
+  jackson:
+    time-zone: Asia/Shanghai
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+seckill:
+  jwt:
+    secret: ${JWT_SECRET:}
+  admin:
+    username: ${ADMIN_USERNAME:}
+    password: ${ADMIN_PASSWORD:}
+  stream:
+    key: ${SECKILL_STREAM_KEY:seckill:stream:orders}
+    group: ${SECKILL_STREAM_GROUP:seckill-order-relay}
+  relay:
+    enabled: ${SECKILL_RELAY_ENABLED:true}
+    poll-interval-ms: ${SECKILL_RELAY_POLL_MS:50}
+    batch-size: ${SECKILL_RELAY_BATCH_SIZE:200}
+    # Defaults to the container hostname so scaled worker replicas get distinct consumer names.
+    consumer-name: ${SECKILL_RELAY_CONSUMER:${HOSTNAME:relay-1}}
+    claim-min-idle-ms: ${SECKILL_RELAY_CLAIM_MIN_IDLE_MS:60000}
+    claim-interval-ms: ${SECKILL_RELAY_CLAIM_INTERVAL_MS:30000}
+    kafka-send-timeout-ms: ${SECKILL_RELAY_KAFKA_TIMEOUT_MS:5000}
+    retry-backoff-ms: ${SECKILL_RELAY_RETRY_BACKOFF_MS:2000}
+    max-batches-per-tick: ${SECKILL_RELAY_MAX_BATCHES:20}
+    claimer-consumer-name: ${SECKILL_RELAY_CLAIMER_NAME:relay-claimer}
+  kafka:
+    order-topic: ${SECKILL_KAFKA_ORDER_TOPIC:seckill.order.create.v1}
+    dlt-topic: ${SECKILL_KAFKA_DLT_TOPIC:seckill.order.create.v1.DLT}
+    order-group: ${SECKILL_KAFKA_ORDER_GROUP:seckill-order-worker}
+    dlt-group: ${SECKILL_KAFKA_DLT_GROUP:seckill-order-worker-dlt}
+    partitions: ${SECKILL_KAFKA_PARTITIONS:12}
+    replicas: ${SECKILL_KAFKA_REPLICAS:1}
+    consumer-concurrency: ${SECKILL_KAFKA_CONSUMER_CONCURRENCY:3}
+    dlt-concurrency: ${SECKILL_KAFKA_DLT_CONCURRENCY:1}
+    dlt-retry-interval-ms: ${SECKILL_KAFKA_DLT_RETRY_MS:2000}
+  reservation-grace-days: ${SECKILL_RESERVATION_GRACE_DAYS:7}
+  order:
+    payment-timeout-minutes: ${SECKILL_PAYMENT_TIMEOUT_MINUTES:30}
+    timeout-scan-interval-ms: ${SECKILL_TIMEOUT_SCAN_INTERVAL_MS:30000}
+    timeout-initial-delay-ms: ${SECKILL_TIMEOUT_INITIAL_DELAY_MS:15000}
+    timeout-batch-size: ${SECKILL_TIMEOUT_BATCH_SIZE:200}
+    reconcile-interval-ms: ${SECKILL_RECONCILE_INTERVAL_MS:60000}
+    reconcile-initial-delay-ms: ${SECKILL_RECONCILE_INITIAL_DELAY_MS:30000}
+    reconcile-lookback-hours: ${SECKILL_RECONCILE_LOOKBACK_HOURS:24}
+    reconcile-cancel-batch-size: ${SECKILL_RECONCILE_CANCEL_BATCH_SIZE:500}
+    stock-metrics-interval-ms: ${SECKILL_STOCK_METRICS_INTERVAL_MS:10000}
+    stock-metrics-initial-delay-ms: ${SECKILL_STOCK_METRICS_INITIAL_DELAY_MS:5000}
+
+logging:
+  level:
+    root: INFO
+    com.seckill: INFO
+    org.apache.kafka: WARN

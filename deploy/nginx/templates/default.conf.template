@@ -1,0 +1,70 @@
+# Rendered by the nginx image entrypoint via envsubst before nginx starts.
+# Only API_UPSTREAM and NGINX_* placeholders are substituted; nginx runtime
+# variables ($host, $remote_addr, $request_id, ...) are left untouched.
+# See NGINX_ENVSUBST_FILTER in docker-compose.yml.
+
+upstream seckill_api {
+    server ${API_UPSTREAM} max_fails=3 fail_timeout=10s;
+    keepalive 128;
+    keepalive_requests 10000;
+    keepalive_timeout 60s;
+}
+
+# Per-client-IP admission control at the edge. Business-level per-user limits are enforced
+# atomically in Redis Lua; this protects TLS/HTTP and the API fleet from abusive single IPs.
+limit_req_zone  $binary_remote_addr zone=seckill_ip_req:20m  rate=${NGINX_IP_RATE};
+limit_conn_zone $binary_remote_addr zone=seckill_ip_conn:10m;
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    # Container/edge liveness endpoint, not proxied.
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Actuator endpoints are scraped by Prometheus directly on the internal network and must
+    # never be reachable through the public edge (they expose metrics and health details).
+    location ^~ /actuator/ {
+        return 404;
+    }
+
+    # Everything else goes to the stateless API fleet.
+    location / {
+        limit_req  zone=seckill_ip_req burst=${NGINX_IP_BURST} nodelay;
+        limit_conn seckill_ip_conn ${NGINX_CONN_PER_IP};
+        limit_req_status  429;
+        limit_conn_status 429;
+
+        proxy_pass http://seckill_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $seckill_request_id;
+
+        proxy_connect_timeout 2s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    10s;
+        proxy_buffering       on;
+
+        error_page 429 = @rate_limited;
+        error_page 502 504 = @upstream_unavailable;
+    }
+
+    # JSON envelope compatible with the API error contract (EdgeError: no server timestamp).
+    location @rate_limited {
+        default_type application/json;
+        return 429 '{"code":4008,"message":"请求过于频繁，请稍后再试","data":null,"success":false}';
+    }
+
+    location @upstream_unavailable {
+        default_type application/json;
+        return 503 '{"code":5000,"message":"系统繁忙，请稍后重试","data":null,"success":false}';
+    }
+}
