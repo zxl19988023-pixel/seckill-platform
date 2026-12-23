@@ -81,7 +81,7 @@
 6. **取消/超时不再允许复购**：用户取消和超时关单保留 `sold` 集合成员（避免同活动反复占库存）；DLT 回滚则移除成员允许重试。
 7. **全链路可运维**：Prometheus 指标、Grafana 面板、Alert 规则、traceId 透传（Nginx → API → 日志）、结构化日志、幂等启停、备份/恢复脚本、冒烟测试。
 
-更详细的状态机、Lua 契约、失败模式分析见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+更详细的状态机、Lua 契约、失败模式分析见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；架构拓扑、全链路泳道、取消/超时/异常补偿时序图见 [docs/diagrams.md](docs/diagrams.md)。
 
 ---
 
@@ -395,6 +395,7 @@ curl -s http://127.0.0.1:3000/... # 或经 SSH 隧道看 Grafana
 ## 文档索引
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：系统架构、状态机、Redis 数据结构与 Lua 契约、可靠性/一致性模型、扩容思路
+- [docs/diagrams.md](docs/diagrams.md)：三张核心图（系统架构与部署拓扑、秒杀全链路业务泳道、取消/超时/异常补偿时序）
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)：环境准备、部署、升级/回滚、备份/恢复演练、安全加固、排障
 - [docs/RUNBOOK.md](docs/RUNBOOK.md)：告警含义与处置手册、常见故障演练步骤
 - [docs/LOAD_TESTING.md](docs/LOAD_TESTING.md)：k6 用法、指标解读、50k+ QPS 容量规划与调优清单

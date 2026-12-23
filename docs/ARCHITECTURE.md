@@ -6,6 +6,8 @@
 
 **非目标**：真实支付、履约发货、风控/验证码、多租户、跨机房容灾。这些在 [README](../README.md) 的「已知限制与后续迭代」中列明。
 
+> 核心图示：[系统架构与部署拓扑](diagrams.md#1-系统架构与部署拓扑图)、[秒杀全链路业务泳道图](diagrams.md#2-秒杀全链路业务泳道图)、[取消/超时/异常补偿时序图](diagrams.md#3-取消--超时--异常补偿时序图)。
+
 **核心取舍**：热点路径只访问 Redis（单次 Lua，无数据库、无跨服务调用）；数据库只保存权威订单与配置；Redis 与 Kafka 之间用 Redis Stream 作为事务性 outbox 解耦。这样做的代价是 Redis 成为强依赖（熔断快速失败 + 恢复后继续），换来的是极低的单请求延迟和明确的失败语义。
 
 ---
@@ -168,6 +170,8 @@ key 前缀均为 `seckill:`。
   1. 拉取最近 `reconcile-lookback-hours`(24h) 的已取消订单（每批 500），逐个 `compensateCanceledOrder`（幂等释放）；
   2. 审计所有 `status=PREHEATED` 且 `endTime > now` 的活动：`剩余库存 + 有效订单数（UNPAID+PAID）== stock_count`？不一致计数并告警 `seckill_consistency_mismatches`，同时更新 `seckill_stock_remaining`。
 - `StockMetricsTask`（每 10s）刷新已预热活动的剩余库存指标。
+
+> 四类补偿流程（用户取消 / 超时关单 / 对账补偿 / DLT 死事件）的时序图见 [diagrams.md](diagrams.md#3-取消--超时--异常补偿时序图)。
 
 **不变量**：对处于运行态的活动，`Redis 剩余库存 + 有效订单数(UNPAID+PAID) == 初始库存`；`sold` 集合是「成功预占过的用户」的超集（包含已取消/超时的用户，不包含 DLT 回滚的用户）。`sold` 大小在正常流程下 ≥ 有效订单数。
 

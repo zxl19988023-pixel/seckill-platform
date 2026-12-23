@@ -1,0 +1,100 @@
+@startuml
+title 秒杀全链路业务泳道图（主链路）
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultTextAlignment center
+skinparam activity {
+  BackgroundColor #F8FAFC
+  BorderColor #475569
+  FontColor #0F172A
+  DiamondBackgroundColor #FEF3C7
+  DiamondBorderColor #B45309
+}
+skinparam arrowColor #334155
+skinparam noteBackgroundColor #FFFBEB
+skinparam noteBorderColor #D97706
+
+|用户 / 前端|
+start
+note right
+  前置（管理端）：创建活动（DRAFT）→ POST /admin/activities/{id}/preheat
+  DB 条件更新 DRAFT→PREHEATED；preheat Lua 初始化 stock / meta / sold / empty
+  未预热的活动不可秒杀
+end note
+:① 获取一次性 path\nGET /seckill/path/{activityId};
+
+|接入层\nNginx + seckill-api|
+:JWT 鉴权 · 校验 PREHEATED / 时间窗\n生成随机 path（绑定 userId，TTL 30s）;
+
+|Redis 7|
+:SET seckill:path:{aid}:{uid} token PX 30000;
+
+|用户 / 前端|
+:② 发起秒杀\nPOST /seckill/{path}/execute\nbody: {"activityId": 1};
+
+|接入层\nNginx + seckill-api|
+:Nginx IP 限流 → API 本地限流/熔断\nEVAL seckill_execute.lua;
+
+|Redis 7|
+:seckill_execute.lua（单次原子）\n消费 path → 限流 5 次/秒 → Redis TIME 窗口\n→ 查重 → 扣库存 → 记 sold → XADD Stream;
+
+|接入层\nNginx + seckill-api|
+if (Lua 返回 1？) then (是：预占成功)
+  :200 {eventId, state: "QUEUING"};
+else (否：业务拒绝)
+  :4xx 错误码\n4003 非法 path · 4008 限流\n4004 未开始 · 4005 已结束\n4006 售罄 · 4007 重复 · 4022 未就绪;
+  |用户 / 前端|
+  :提示错误（可重新获取 path）;
+  stop
+endif
+
+|Worker\nRelay / Consumer / DLT|
+:Relay：XREADGROUP 读 Stream\n→ Kafka send（key=activityId:userId）\n→ 确认后 XACK + XDEL；失败留 PEL 重试;
+
+|Kafka 3.8 KRaft|
+:topic: seckill.order.create.v1\n12 分区;
+
+|Worker\nRelay / Consumer / DLT|
+:OrderCreateConsumer（手动 ack）\n幂等落单：查 sold → 查已有订单 → INSERT;
+
+|MySQL 8|
+:INSERT t_seckill_order\nstatus = UNPAID(0)\n唯一键 (user_id, activity_id) 防重;
+
+|Worker\nRelay / Consumer / DLT|
+if (落库成功或已存在重复？) then (是)
+  :acknowledge offset;
+else (重试 3 次仍失败 / 毒丸)
+  :转同分区 DLT 并提交原 offset\nDLT 消费者用 token=event:{eventId} 回滚\nINCR stock + SREM sold（允许重新购买）;
+  stop
+endif
+
+|用户 / 前端|
+:③ 轮询结果\nGET /seckill/result/{activityId};
+
+|接入层\nNginx + seckill-api|
+:查 DB 订单；无订单再查 SISMEMBER sold\n→ ORDER_CREATED / QUEUING / NOT_RESERVED;
+
+|用户 / 前端|
+:④ 支付 / 取消\nPOST /order/pay/{orderId}\nPOST /order/cancel/{orderId};
+
+|接入层\nNginx + seckill-api|
+:条件 SQL：UNPAID→PAID / CANCELED\n（已支付/已取消幂等；并发竞争失败返回 409/4032）;
+
+|MySQL 8|
+:UPDATE t_seckill_order\nSET status = ... WHERE status = 0;
+
+|接入层\nNginx + seckill-api|
+if (本次为取消？) then (是)
+  |Redis 7|
+  :rollback Lua：token=order:{orderId}\nremoveFromSold=false（保留 sold，禁止复购）\nINCR stock + DEL empty;
+  note right
+    回滚失败只告警，不向用户报错；
+    worker 补偿任务：
+    OrderTimeoutTask 每 30s 关单并同 token 回滚
+    OrderReconcileTask 每 60s 重试近 24h 取消回滚 + 一致性审计
+  end note
+else (否：支付成功)
+  :不释放库存;
+endif
+stop
+@enduml
